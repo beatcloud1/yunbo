@@ -3,26 +3,69 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>HLS 播放器 (jsDelivr)</title>
-<style>body{margin:0;background:#111;display:flex;justify-content:center;align-items:center;height:100vh}
-video{width:90vw;max-width:1000px;background:#000}</style>
+<title>HLS 播放器 · 自动选镜像</title>
+<style>
+  body{margin:0;background:#111;color:#ddd;font-family:system-ui;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;gap:10px}
+  video{width:90vw;max-width:1000px;background:#000}
+  #status{font-size:13px;opacity:.8}
+</style>
 </head>
 <body>
 <video id="v" controls autoplay></video>
+<div id="status">探测可用镜像…</div>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
 <script>
-  // 换成你自己的地址：
-  const SRC = "https://cdn.jsdelivr.net/gh/USER/REPO@v1/hls/index.m3u8";
+  // 播放列表路径（相对各镜像根）
+  const PATH = "hls/index.m3u8";      // 换 png 版改成 hls-png/index.m3u8
+  const REPO = "beatcloud1/yunbo";
+  const TAG  = "v1";
+  // 候选镜像：国内优先，jsDelivr 备用域名 + GitHub 反代
+  const HOSTS = [
+    h => `https://gcore.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
+    h => `https://fastly.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
+    h => `https://testingcf.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
+    h => `https://gh-proxy.com/https://raw.githubusercontent.com/${REPO}/${TAG}/${h}`,
+    h => `https://ghfast.top/https://raw.githubusercontent.com/${REPO}/${TAG}/${h}`,
+    h => `https://cdn.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
+  ];
+  const status = document.getElementById("status");
   const v = document.getElementById("v");
-  if (window.Hls && Hls.isSupported()) {
-    const hls = new Hls({ lowLatencyMode: false });
-    hls.on(Hls.Events.ERROR, (e, data) => console.log("HLS error:", data));
-    hls.loadSource(SRC);
-    hls.attachMedia(v);
-    window._hls = hls;
-  } else {
-    v.src = SRC; // Safari 原生
+
+  async function probe(url){
+    const t0 = performance.now();
+    try {
+      const r = await fetch(url, {method:"GET", cache:"no-store"});
+      if (!r.ok) return -1;
+      await r.arrayBuffer();               // 确保完整返回
+      return performance.now() - t0;
+    } catch(e){ return -1; }
   }
+
+  async function pick(){
+    const results = await Promise.all(HOSTS.map(async (mk, i) => {
+      const url = mk(PATH);
+      const ms = await probe(url);
+      return {i, url, ms};
+    }));
+    const ok = results.filter(r => r.ms >= 0).sort((a,b)=>a.ms-b.ms);
+    if (!ok.length){ status.textContent = "所有镜像均不可用，请手动指定或检查网络"; return null; }
+    status.textContent = "选中镜像 #" + ok[0].i + " (" + Math.round(ok[0].ms) + "ms)";
+    return ok[0].url;
+  }
+
+  (async () => {
+    const src = await pick();
+    if (!src) return;
+    status.textContent += " → " + src;
+    if (window.Hls && Hls.isSupported()){
+      const hls = new Hls();
+      hls.on(Hls.Events.ERROR, (e,d)=>console.log("HLS", d));
+      hls.loadSource(src);
+      hls.attachMedia(v);
+    } else {
+      v.src = src;   // Safari 原生
+    }
+  })();
 </script>
 </body>
 </html>
