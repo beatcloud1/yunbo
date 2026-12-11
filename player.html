@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HLS 播放器 (jsDelivr)</title>
+<style>body{margin:0;background:#111;display:flex;justify-content:center;align-items:center;height:100vh}
+video{width:90vw;max-width:1000px;background:#000}</style>
+</head>
+<body>
+<video id="v" controls autoplay></video>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+<script>
+  // 换成你自己的地址：
+  const SRC = "https://cdn.jsdelivr.net/gh/USER/REPO@v1/hls/index.m3u8";
+  const v = document.getElementById("v");
+  if (window.Hls && Hls.isSupported()) {
+    const hls = new Hls({ lowLatencyMode: false });
+    hls.on(Hls.Events.ERROR, (e, data) => console.log("HLS error:", data));
+    hls.loadSource(SRC);
+    hls.attachMedia(v);
+    window._hls = hls;
+  } else {
+    v.src = SRC; // Safari 原生
+  }
+</script>
+</body>
+</html>
