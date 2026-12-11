@@ -3,69 +3,84 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>HLS 播放器 · 自动选镜像</title>
+<title>HLS 播放器 · 自包含·自动选镜像</title>
 <style>
   body{margin:0;background:#111;color:#ddd;font-family:system-ui;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;gap:10px}
   video{width:90vw;max-width:1000px;background:#000}
-  #status{font-size:13px;opacity:.8}
+  #status{font-size:13px;opacity:.85;text-align:center;line-height:1.6}
 </style>
 </head>
 <body>
-<video id="v" controls autoplay></video>
-<div id="status">探测可用镜像…</div>
-<script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+<video id="v" controls autoplay playsinline></video>
+<div id="status">加载播放核心…</div>
+
 <script>
-  // 播放列表路径（相对各镜像根）
-  const PATH = "hls/index.m3u8";      // 换 png 版改成 hls-png/index.m3u8
-  const REPO = "beatcloud1/yunbo";
-  const TAG  = "v1";
-  // 候选镜像：国内优先，jsDelivr 备用域名 + GitHub 反代
-  const HOSTS = [
-    h => `https://gcore.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
-    h => `https://fastly.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
-    h => `https://testingcf.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
-    h => `https://gh-proxy.com/https://raw.githubusercontent.com/${REPO}/${TAG}/${h}`,
-    h => `https://ghfast.top/https://raw.githubusercontent.com/${REPO}/${TAG}/${h}`,
-    h => `https://cdn.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
-  ];
-  const status = document.getElementById("status");
-  const v = document.getElementById("v");
-
-  async function probe(url){
-    const t0 = performance.now();
-    try {
-      const r = await fetch(url, {method:"GET", cache:"no-store"});
-      if (!r.ok) return -1;
-      await r.arrayBuffer();               // 确保完整返回
-      return performance.now() - t0;
-    } catch(e){ return -1; }
+/* ---- 1) 本地/多源加载 hls.js，去掉对被墙 CDN 的硬依赖 ---- */
+const HLS_SRCS = [
+  "./hls.min.js",                                                     // 同仓本地（首选，随本页镜像一起分发）
+  "https://gcore.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js",
+  "https://fastly.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js",
+  "https://unpkg.com/hls.js@1.5.17/dist/hls.min.js",
+];
+function loadScript(src){
+  return new Promise((res,rej)=>{
+    const s=document.createElement("script");
+    s.src=src; s.onload=res; s.onerror=rej; document.head.appendChild(s);
+  });
+}
+async function ensureHls(){
+  if(window.Hls) return true;
+  for(const src of HLS_SRCS){
+    try{ await loadScript(src); if(window.Hls) return true; }catch(e){}
   }
+  return false;
+}
 
-  async function pick(){
-    const results = await Promise.all(HOSTS.map(async (mk, i) => {
-      const url = mk(PATH);
-      const ms = await probe(url);
-      return {i, url, ms};
-    }));
-    const ok = results.filter(r => r.ms >= 0).sort((a,b)=>a.ms-b.ms);
-    if (!ok.length){ status.textContent = "所有镜像均不可用，请手动指定或检查网络"; return null; }
-    status.textContent = "选中镜像 #" + ok[0].i + " (" + Math.round(ok[0].ms) + "ms)";
-    return ok[0].url;
+/* ---- 2) 候选镜像（国内优先） ---- */
+const REPO="beatcloud1/yunbo", TAG="v1";
+const PATH="hls/index.m3u8";            // png 版改成 hls-png/index.m3u8
+const HOSTS=[
+  h=>`https://gcore.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
+  h=>`https://fastly.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
+  h=>`https://testingcf.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
+  h=>`https://gh-proxy.com/https://raw.githubusercontent.com/${REPO}/${TAG}/${h}`,
+  h=>`https://ghfast.top/https://raw.githubusercontent.com/${REPO}/${TAG}/${h}`,
+  h=>`https://cdn.jsdelivr.net/gh/${REPO}@${TAG}/${h}`,
+];
+const status=document.getElementById("status"), v=document.getElementById("v");
+
+async function probe(url){
+  const t0=performance.now();
+  try{
+    const r=await fetch(url,{cache:"no-store"});
+    if(!r.ok) return -1;
+    await r.arrayBuffer();
+    return performance.now()-t0;
+  }catch(e){ return -1; }
+}
+async function pick(){
+  const rs=await Promise.all(HOSTS.map(async mk=>{
+    const url=mk(PATH); const ms=await probe(url); return {url,ms};
+  }));
+  const ok=rs.filter(r=>r.ms>=0).sort((a,b)=>a.ms-b.ms);
+  return ok.length?ok[0]:null;
+}
+
+(async()=>{
+  status.textContent="加载播放核心…";
+  const hasHls=await ensureHls();
+  status.textContent="探测可用镜像…";
+  const best=await pick();
+  if(!best){ status.innerHTML="所有镜像均不可用。<br>请手动把 m3u8 地址喂给 VLC/PotPlayer，或换网络再试。"; return; }
+  status.textContent=`镜像: ${best.url.split('/')[2]}  (${Math.round(best.ms)}ms)`;
+  if(hasHls && window.Hls && Hls.isSupported()){
+    const hls=new Hls();
+    hls.on(Hls.Events.ERROR,(e,d)=>console.log("HLS",d));
+    hls.loadSource(best.url); hls.attachMedia(v);
+  }else{
+    v.src=best.url;   // Safari 原生 / 兜底
   }
-
-  (async () => {
-    const src = await pick();
-    if (!src) return;
-    status.textContent += " → " + src;
-    if (window.Hls && Hls.isSupported()){
-      const hls = new Hls();
-      hls.on(Hls.Events.ERROR, (e,d)=>console.log("HLS", d));
-      hls.loadSource(src);
-      hls.attachMedia(v);
-    } else {
-      v.src = src;   // Safari 原生
-    }
-  })();
+})();
 </script>
 </body>
 </html>
